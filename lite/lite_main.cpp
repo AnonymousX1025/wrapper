@@ -164,8 +164,13 @@ static void load_token_cache() {
     std::lock_guard<std::mutex> lock(g_tokens_mutex);
     g_tokens.base_dir = g_base_dir;
     g_tokens.load();
-    if (g_tokens.music_token.empty()) g_tokens.music_token = get_music_token();
-    if (g_tokens.storefront_id.empty()) g_tokens.storefront_id = get_storefront();
+    /* The individual token files are the canonical store (they are what users
+       and other tools edit); the JSON cache only fills in what they lack, so
+       a hand-written MUSIC_TOKEN is never overridden by a stale cache. */
+    std::string fileMusic = get_music_token();
+    std::string fileStorefront = get_storefront();
+    if (!fileMusic.empty()) g_tokens.music_token = fileMusic;
+    if (!fileStorefront.empty()) g_tokens.storefront_id = fileStorefront;
     g_tokens.storefront_id = normalize_storefront_id(g_tokens.storefront_id);
     /* leave storefront empty when not logged in; do not invent "us" */
 }

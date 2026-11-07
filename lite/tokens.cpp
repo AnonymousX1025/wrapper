@@ -94,6 +94,20 @@ static struct shared_ptr make_http_message(const char* url, const char* method) 
     return httpMessage;
 }
 
+/* Response body of a finished URLRequest, for diagnostics: token requests
+ * fail with an Apple-side JSON error that names the actual reason. */
+static std::string response_body_of(void* urlRequest) {
+    struct shared_ptr* urlResp = _ZNK17storeservicescore10URLRequest8responseEv(urlRequest);
+    if (!urlResp || !urlResp->obj) return "";
+    struct shared_ptr* resp = _ZNK17storeservicescore11URLResponse18underlyingResponseEv(urlResp->obj);
+    if (!resp || !resp->obj) return "";
+    void* data_ptr = *(void**)((char*)resp->obj + 48);
+    if (!data_ptr) return "";
+    char* body = _ZNK13mediaplatform4Data5bytesEv(data_ptr);
+    if (!body) return "";
+    return std::string(body, strnlen(body, 256));
+}
+
 static char* get_dev_token_impl() {
     struct shared_ptr httpMessage = make_http_message("https://sf-api-token-service.itunes.apple.com/apiToken", "GET");
     shared_scope hm_scope = { &httpMessage };
@@ -116,7 +130,7 @@ static char* get_dev_token_impl() {
 
     struct shared_ptr* err = _ZNK17storeservicescore10URLRequest5errorEv(urlRequest);
     if (err->obj != nullptr) {
-        LOG_WARN("devToken error");
+        LOG_WARN("devToken error: %.200s", response_body_of(urlRequest).c_str());
         return nullptr;
     }
     struct shared_ptr* urlResp = _ZNK17storeservicescore10URLRequest8responseEv(urlRequest);
@@ -136,7 +150,7 @@ static char* get_dev_token_impl() {
     return strdup(respBodyStr.substr(ks, ke - ks).c_str());
 }
 
-static char* get_music_user_token_impl(const char* authToken) {
+static char* get_music_user_token_impl(const char* authToken, const char* storefront) {
     char* guid = get_guid();
     if (!guid) return nullptr;
 
@@ -155,9 +169,13 @@ static char* get_music_user_token_impl(const char* authToken) {
     union std_string bundleVerHeader = new_std_string("X-Apple-Requesting-Bundle-Version");
     union std_string bundleVerValue = new_std_string("Music/4.9 Android/10 model/Samsung S9 build/7663313 (dt:66)");
     _ZN13mediaplatform11HTTPMessage9setHeaderERKNSt6__ndk112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_(httpMessage.obj, &bundleVerHeader, &bundleVerValue);
-    union std_string guidHeader = new_std_string("X-Apple-Store-Front");
-    union std_string guidValue = new_std_string(g_base_dir);
-    _ZN13mediaplatform11HTTPMessage9setHeaderERKNSt6__ndk112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_(httpMessage.obj, &guidHeader, &guidValue);
+    /* The storefront header used to be set to the base directory by mistake;
+     * send the account storefront when it is known. */
+    if (storefront && *storefront) {
+        union std_string guidHeader = new_std_string("X-Apple-Store-Front");
+        union std_string guidValue = new_std_string(storefront);
+        _ZN13mediaplatform11HTTPMessage9setHeaderERKNSt6__ndk112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_(httpMessage.obj, &guidHeader, &guidValue);
+    }
 
     cJSON* bodyJson = cJSON_CreateObject();
     cJSON_AddStringToObject(bodyJson, "guid", guid);
@@ -182,7 +200,7 @@ static char* get_music_user_token_impl(const char* authToken) {
 
     struct shared_ptr* err = _ZNK17storeservicescore10URLRequest5errorEv(urlRequest);
     if (err->obj != nullptr) {
-        LOG_WARN("createMusicToken error");
+        LOG_WARN("createMusicToken error: %.200s", response_body_of(urlRequest).c_str());
         return nullptr;
     }
     struct shared_ptr* urlResp = _ZNK17storeservicescore10URLRequest8responseEv(urlRequest);
@@ -196,7 +214,7 @@ static char* get_music_user_token_impl(const char* authToken) {
     const std::string key = "\"music_token\":\"";
     size_t ks = respBodyStr.find(key);
     if (ks == std::string::npos) {
-        LOG_WARN("createMusicToken failed: no music_token in response");
+        LOG_WARN("createMusicToken failed: no music_token in %.200s", respBodyStr.c_str());
         return nullptr;
     }
     ks += key.size();
@@ -267,6 +285,9 @@ bool refresh_tokens(std::string& out_storefront, std::string& out_dev_token, std
     }
     std::string sf(storefront);
     free(storefront);
+    /* Persist what we already have: a later failure must not throw away a
+       fresh storefront, and the next start can still use it. */
+    write_token_file(std::string(g_base_dir) + "/STOREFRONT_ID", sf);
 
     char* devToken = get_dev_token_impl();
     if (!devToken) {
@@ -275,7 +296,19 @@ bool refresh_tokens(std::string& out_storefront, std::string& out_dev_token, std
     }
     write_token_file(std::string(g_base_dir) + "/DEV_TOKEN", std::string(devToken));
 
-    char* musicToken = get_music_user_token_impl(devToken);
+    char* musicToken = get_music_user_token_impl(devToken, sf.c_str());
+    if (!musicToken) {
+        /* The assertion may have been rejected or expired; retry once with a
+           newly fetched dev token before falling back to the file cache. */
+        LOG_WARN("createMusicToken failed, retrying with a fresh dev token");
+        free(devToken);
+        devToken = get_dev_token_impl();
+        if (devToken) {
+            write_token_file(std::string(g_base_dir) + "/DEV_TOKEN", std::string(devToken));
+            musicToken = get_music_user_token_impl(devToken, sf.c_str());
+        }
+    }
+    free(devToken);
     std::string music;
     if (musicToken) {
         music = musicToken;
@@ -292,7 +325,6 @@ bool refresh_tokens(std::string& out_storefront, std::string& out_dev_token, std
         return false;
     }
 
-    write_token_file(std::string(g_base_dir) + "/STOREFRONT_ID", sf);
     write_token_file(std::string(g_base_dir) + "/MUSIC_TOKEN", music);
 
     std::string freshDev = read_token_file(std::string(g_base_dir) + "/DEV_TOKEN");
@@ -316,7 +348,7 @@ bool cache_login_tokens() {
             return true;
         }
         LOG_WARN("token fetch failed after login (attempt %d/%d)", attempt, kAttempts);
-        if (attempt < kAttempts) sleep(2);
+        if (attempt < kAttempts) sleep(attempt * 2);
     }
     LOG_ERROR("failed to cache account info after %d attempts", kAttempts);
     return false;
