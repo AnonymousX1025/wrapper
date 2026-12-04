@@ -45,6 +45,8 @@ static std::string g_device_info_prefix = "Music/5.0.2/Android/10/Pixel 8/766331
 static std::string g_default_android_id = "e82320052964d21a";
 static std::string g_device_info_override;
 static std::string g_resolved_device_info;
+/* Android ID for the current run: the last field of the device info string. */
+static std::string g_android_id;
 static std::string g_base_dir = "data";
 static std::string g_log_level = "info";
 static std::string g_log_file;
@@ -130,7 +132,14 @@ static std::string hash_android_id(const std::string& username) {
 }
 
 static std::string resolve_device_info(const std::string& username) {
-    if (!g_device_info_override.empty()) return g_device_info_override;
+    if (!g_device_info_override.empty()) {
+        /* An explicit device info string ends with the Android ID; without a
+           ninth field there is no ID to report, so keep the built-in one. */
+        size_t pos = g_device_info_override.rfind('/');
+        g_android_id = pos == std::string::npos ? g_default_android_id
+                                                : g_device_info_override.substr(pos + 1);
+        return g_device_info_override;
+    }
 
     std::string androidId;
     if (!username.empty()) {
@@ -153,6 +162,7 @@ static std::string resolve_device_info(const std::string& username) {
         }
         if (androidId.empty()) androidId = g_default_android_id;
     }
+    g_android_id = androidId;
     return g_device_info_prefix + "/" + androidId;
 }
 
@@ -291,6 +301,7 @@ static void handle_key(const httplib::Request& req, httplib::Response& res) {
     cJSON_AddStringToObject(data, "adamId", adamId.c_str());
     cJSON_AddStringToObject(data, "keyUri", uri.c_str());
     cJSON_AddStringToObject(data, "contentKey", contentKey.c_str());
+    cJSON_AddStringToObject(data, "device_id", g_android_id.c_str());
     if (rcx || rax || rdx || r9 || rbp) {
         cJSON_AddStringToObject(data, "ctx", b64_encode(cap_ctx, 0x8000).c_str());
         cJSON_AddStringToObject(data, "state", b64_encode(cap_state, 0x2100).c_str());
