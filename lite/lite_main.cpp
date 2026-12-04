@@ -244,6 +244,18 @@ static std::string b64_encode(const uint8_t* data, size_t len) {
     return out;
 }
 
+/* First n bytes of a binary key as hex, for the /key log. */
+static std::string hex_head(const std::string& in, size_t n) {
+    static const char* tbl = "0123456789abcdef";
+    std::string out;
+    for (size_t i = 0; i < in.size() && i < n; ++i) {
+        const unsigned char c = (unsigned char)in[i];
+        out += tbl[c >> 4];
+        out += tbl[c & 0x0f];
+    }
+    return out;
+}
+
 
 /* ============================== */
 /*     HTTP Handlers              */
@@ -290,8 +302,9 @@ static void handle_key(const httplib::Request& req, httplib::Response& res) {
 
     uint8_t cap_ctx[0x8000], cap_state[0x2100];
     uint64_t rcx = 0, rax = 0, rdx = 0, r9 = 0, rbp = 0;
+    std::string contentKeyBin;
     std::string contentKey = get_key(adamId, uri, cap_ctx, cap_state,
-                                              &rcx, &rax, &rdx, &r9, &rbp);
+                                              &rcx, &rax, &rdx, &r9, &rbp, &contentKeyBin);
     if (contentKey.empty()) {
         res.set_content(json_error(500, "key retrieval failed"), "application/json");
         return;
@@ -300,8 +313,21 @@ static void handle_key(const httplib::Request& req, httplib::Response& res) {
     cJSON* data = cJSON_CreateObject();
     cJSON_AddStringToObject(data, "adamId", adamId.c_str());
     cJSON_AddStringToObject(data, "keyUri", uri.c_str());
+    /* The KD engine converts the CKC it just fetched into the short
+       contentKey a CDM consumes, so report that one; without a captured
+       conversion the raw CKC is returned. */
+    if (!contentKeyBin.empty()) {
+        LOG_INFO("contentKey: long=%zu chars, short=%zu bytes (head %s)",
+                 contentKey.size(), contentKeyBin.size(),
+                 hex_head(contentKeyBin, 4).c_str());
+        contentKey = b64_encode((const uint8_t*)contentKeyBin.data(), contentKeyBin.size());
+        LOG_INFO("short contentKey: %s", contentKey.c_str());
+    } else {
+        LOG_WARN("no KD conversion captured; returning the raw CKC");
+    }
     cJSON_AddStringToObject(data, "contentKey", contentKey.c_str());
     cJSON_AddStringToObject(data, "device_id", g_android_id.c_str());
+
     if (rcx || rax || rdx || r9 || rbp) {
         cJSON_AddStringToObject(data, "ctx", b64_encode(cap_ctx, 0x8000).c_str());
         cJSON_AddStringToObject(data, "state", b64_encode(cap_state, 0x2100).c_str());

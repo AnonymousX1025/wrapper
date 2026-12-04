@@ -129,7 +129,10 @@ std::string get_m3u8(const std::string& adamId);
 std::string get_key(const std::string& adamId, const std::string& uri,
                              uint8_t* ctx, uint8_t* state,
                              uint64_t* rcx, uint64_t* rax, uint64_t* rdx,
-                             uint64_t* r9, uint64_t* rbp);
+                             uint64_t* r9, uint64_t* rbp,
+                             std::string* content_key_bin = nullptr);
+uint64_t kd_capture_seq();
+bool take_kd_capture(uint64_t after_seq, std::string* out, std::string* ckc, int* rc);
 std::string get_storefront();
 std::string get_music_token();
 std::string get_dev_token();

@@ -207,6 +207,86 @@ static void setup_r1_hook(void) {
     }
 }
 
+/* ---- CKC -> contentKey conversion capture ----
+ * getPersistentKey() hands the CKC from /fps to the KD engine's
+ * KDPersistFromCKCWithAT (the exported MYiCHr2n1RFBPK6tHo in
+ * libandroidappmusic.so) and gets back the playable contentKey: 468 bytes online,
+ * 452 bytes offline.  That result never reaches SVFootHillPKey, which keeps
+ * the original CKC, so /key cannot see it.  Hook the entry once, copy the
+ * input CKC, the AT and the converted blob, so /key can report the short
+ * contentKey instead of the long CKC.
+ * The output buffer is owned by the KD engine and must not be freed; it is
+ * only ever copied here. */
+typedef int (*kd_persist_fn)(void* kd_exchange, const void* ckc, uint32_t ckc_len,
+                             const void* at, uint32_t at_len,
+                             uint8_t** out_buf, uint32_t* out_len);
+
+static kd_persist_fn g_kd_persist_orig = nullptr;
+static int g_kd_hooked = 0;
+static std::mutex g_kd_cap_mutex;
+static uint64_t g_kd_seq = 0;
+static void* g_kd_exchange = nullptr;
+static std::string g_kd_ckc;
+static std::string g_kd_at;
+static std::string g_kd_out;
+static int g_kd_rc = 0;
+
+
+static int kd_persist_hook(void* kd_exchange, const void* ckc, uint32_t ckc_len,
+                           const void* at, uint32_t at_len,
+                           uint8_t** out_buf, uint32_t* out_len) {
+    int rc = -1;
+    if (g_kd_persist_orig)
+        rc = g_kd_persist_orig(kd_exchange, ckc, ckc_len, at, at_len, out_buf, out_len);
+    std::lock_guard<std::mutex> lock(g_kd_cap_mutex);
+    g_kd_rc = rc;
+    g_kd_exchange = kd_exchange;
+    if (ckc && ckc_len) g_kd_ckc.assign((const char*)ckc, ckc_len);
+    else g_kd_ckc.clear();
+    if (at && at_len) g_kd_at.assign((const char*)at, at_len);
+    else g_kd_at.clear();
+    if (rc == 0 && out_buf && *out_buf && out_len && *out_len)
+        g_kd_out.assign((const char*)*out_buf, *out_len);
+    else
+        g_kd_out.clear();
+    ++g_kd_seq;
+    return rc;
+}
+
+static void setup_kd_persist_hook(void) {
+    if (g_kd_hooked) return;
+    void* fn = dlsym(RTLD_DEFAULT, "MYiCHr2n1RFBPK6tHo");
+    if (!fn) {
+        /* the library is a DT_NEEDED dependency, but fall back to its own
+           handle in case it was loaded into a private scope */
+        void* lib = dlopen("libandroidappmusic.so", RTLD_NOW | RTLD_NOLOAD);
+        if (lib) fn = dlsym(lib, "MYiCHr2n1RFBPK6tHo");
+    }
+    if (!fn) { LOG_WARN("KDPersistFromCKCWithAT not found"); return; }
+    if (DobbyHook(fn, (void*)kd_persist_hook, (void**)&g_kd_persist_orig) == 0) {
+        g_kd_hooked = 1;
+        LOG_DEBUG("KD persist hook installed @ %p", fn);
+    } else {
+        LOG_WARN("KD persist hook install failed @ %p", fn);
+    }
+}
+
+uint64_t kd_capture_seq(void) {
+    std::lock_guard<std::mutex> lock(g_kd_cap_mutex);
+    return g_kd_seq;
+}
+
+/* Copies the conversion produced after after_seq; false when the library
+   converted nothing since then (an offline key, for instance). */
+bool take_kd_capture(uint64_t after_seq, std::string* out, std::string* ckc, int* rc) {
+    std::lock_guard<std::mutex> lock(g_kd_cap_mutex);
+    if (g_kd_seq == after_seq) return false;
+    if (out) *out = g_kd_out;
+    if (ckc) *ckc = g_kd_ckc;
+    if (rc) *rc = g_kd_rc;
+    return true;
+}
+
 static void* preshareCtx = nullptr;
 static struct shared_ptr preshareOwner = {.obj = nullptr, .ctrl_blk = nullptr};
 static struct shared_ptr preshareKey = {.obj = nullptr, .ctrl_blk = nullptr};
@@ -324,13 +404,23 @@ std::string get_m3u8(const std::string& adamId) {
 std::string get_key(const std::string& adamId, const std::string& uri,
                     uint8_t* ctx, uint8_t* state,
                     uint64_t* rcx, uint64_t* rax, uint64_t* rdx,
-                    uint64_t* r9, uint64_t* rbp) {
+                    uint64_t* r9, uint64_t* rbp,
+                    std::string* content_key_bin) {
     std::lock_guard<std::mutex> lock(g_playback_mutex);
+    setup_kd_persist_hook();
+    const uint64_t kd_seq = kd_capture_seq();
     persistent_key persistK;
     char* ck = get_content_key_impl(adamId, uri, &persistK.p);
     if (!ck) return "";
     std::string result(ck);
     free(ck);
+    /* the KD engine already converted this CKC while fetching it; that
+       binary blob is what a CDM consumes, the string above stays the CKC */
+    if (content_key_bin) {
+        std::string bin;
+        int kd_rc = 0;
+        if (take_kd_capture(kd_seq, &bin, nullptr, &kd_rc)) *content_key_bin = bin;
+    }
     if (ctx && state) {
         /* Reusing the persistent key saves a second license round trip, about
            half of each /key. The retry after a refresh fetches a fresh one. */
