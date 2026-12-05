@@ -87,6 +87,13 @@ const char* get_m3u8_download(unsigned long adam, std::vector<AssetSinfGroup>* o
                             if (asset_url_str) group.url = asset_url_str;
                             release_string(&asset_url);
 
+                            // HLS playlists carry no sinfs; the engine dereferences a missing
+                            // "sinfs" key and crashes, so never ask them for one.
+                            if (group.url.empty() ||
+                                group.url.find(".m3u8") != std::string::npos) {
+                                continue;
+                            }
+
                             struct std_vector sinfs;
                             memset(&sinfs, 0, sizeof(sinfs));
                             sinfs = _ZNK17storeservicescore13PurchaseAsset5sinfsEv(asset->obj);
