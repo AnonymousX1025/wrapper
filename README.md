@@ -2,7 +2,7 @@
 
 A lightweight single-port HTTP wrapper for Apple Music decryption.
 
-It provides five endpoints on one HTTP port: M3U8, Key, Lyrics, License, and WebPlayback.
+It provides six endpoints on one HTTP port: M3U8, Key, Lyrics, License, WebPlayback, and Status.
 
 > **Recommended way to run**: use the `wrapper-lite-qemu` launcher — it boots a
 > self-contained QEMU guest and forwards the HTTP API to the host, so you don't
@@ -121,8 +121,8 @@ All responses use:
 
 | Endpoint | Method | Parameters |
 |----------|--------|------------|
-| `/m3u8` | GET | `adamId`; returns `assets[]` with the per-asset `sinf2` blobs (base64) from the same purchase response |
-| `/key` | GET | `adamId`, `uri` (required; the prefetch `skd://itunes.apple.com/P000000000/s1/e1` is rejected unless `adamId=0`) |
+| `/m3u8` | GET | `adamId`; response carries `m3u8` and `assets[]` (`url`, `sinfs[]` with `id`, `sinf2Len`, base64 `sinf2`), taken from the same purchase response; the sinf2 blobs are re-wrapped on every request and only valid for that response |
+| `/key` | GET | `adamId`, `uri` (required; the prefetch `skd://itunes.apple.com/P000000000/s1/e1` is rejected unless `adamId=0`); `contentKey` is the KD-converted short key (base64), or the raw CKC when no conversion is captured |
 | `/lyrics` | GET | `adamId`, optional `language`, optional `syllable` (`1`=word-timed syllable-lyrics with translations/romanization, `0`=line-timed lyrics converted in-wrapper **and still carrying translations/romanization as whole-line text**), optional `script` (transliteration script, default `en-Latn`) |
 | `/webplayback` | GET | `adamId` |
 | `/license` | POST | JSON: `adamId`, `challenge`, `uri`, optional `drm-type` (`wv`=Widevine (default), `pr`=PlayReady) |
