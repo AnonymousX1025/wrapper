@@ -356,3 +356,7 @@ const char *const fairplayCert = "MIIEzjCCA7agAwIBAgIIAXAVjHFZDjgwDQYJKoZIhvcNAQ
 								 "yC93lQmiE0r5RqPpe/IWUzwoZxri8qnsghVFxCBEcMB+U4PJR8WeAkPrji8po2JLYurvgNRhGk"
 								 "DKcAFPuGEpXdF86hPts+07zazsP0fBjBSVgP3jqb8G31w5W+O+wBW0B9uCf3s0vXU4LuJTAyww"
 								 "s2ImZ7O/AaY/uXWOyIUMUKPgL1/QJieB7pBoENIJ2CeJS2M3iv00ssmCmTEJ";
+IMPORT_EXTERN struct std_vector _ZNK17storeservicescore13PurchaseAsset5sinfsEv(void *);
+IMPORT_EXTERN int _ZNK17storeservicescore12FairPlaySinf10identifierEv(void *);
+IMPORT_EXTERN struct shared_ptr *_ZNK17storeservicescore12FairPlaySinf8sinfDataEv(void *);
+IMPORT_EXTERN struct shared_ptr *_ZNK17storeservicescore12FairPlaySinf9sinf2DataEv(void *);

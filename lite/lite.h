@@ -125,6 +125,19 @@ void set_dns_servers(const char* list);
 void set_ca_bundle(const char* path);
 const char* get_ca_bundle();
 /* Align original wrapper: offline accounts use download path, online use play path. */
+/* sinf2 collected from the purchase response; see /m3u8. */
+struct SinfEntry {
+    int id;
+    std::string sinf2;
+};
+
+struct AssetSinfGroup {
+    std::string url;
+    std::vector<SinfEntry> sinfs;
+};
+
+std::string get_m3u8_with_sinfs(const std::string& adamId, std::vector<AssetSinfGroup>* out_sinfs);
+
 std::string get_m3u8(const std::string& adamId);
 std::string get_key(const std::string& adamId, const std::string& uri,
                              uint8_t* ctx, uint8_t* state,

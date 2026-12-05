@@ -37,7 +37,7 @@ static void release_shared_vector(struct std_vector* v) {
     v->end_capacity = nullptr;
 }
 
-const char* get_m3u8_download(unsigned long adam) {
+const char* get_m3u8_download(unsigned long adam, std::vector<AssetSinfGroup>* out_sinfs) {
     struct std_vector items;
     struct std_vector assets;
     union std_string url_str;
@@ -67,11 +67,52 @@ const char* get_m3u8_download(unsigned long adam) {
                 struct shared_ptr* firstItem = (struct shared_ptr*)items.begin;
                 assets = _ZNK17storeservicescore12PurchaseItem6assetsEv(firstItem->obj);
                 if (assets.begin && assets.begin != assets.end) {
+                    const size_t asset_count =
+                        ((uint8_t*)assets.end - (uint8_t*)assets.begin) / sizeof(struct shared_ptr);
                     struct shared_ptr* lastAsset =
                         (struct shared_ptr*)((uint8_t*)assets.end - sizeof(struct shared_ptr));
                     _ZNK17storeservicescore13PurchaseAsset3URLEv(&url_str, lastAsset->obj);
                     const char* url = std_string_data(&url_str);
                     if (url) result = strdup(url);
+
+                    if (out_sinfs) {
+                        for (size_t ai = 0; ai < asset_count; ++ai) {
+                            struct shared_ptr* asset = (struct shared_ptr*)assets.begin + ai;
+                            if (!asset->obj) continue;
+                            AssetSinfGroup group;
+                            union std_string asset_url;
+                            memset(&asset_url, 0, sizeof(asset_url));
+                            _ZNK17storeservicescore13PurchaseAsset3URLEv(&asset_url, asset->obj);
+                            const char* asset_url_str = std_string_data(&asset_url);
+                            if (asset_url_str) group.url = asset_url_str;
+                            release_string(&asset_url);
+
+                            struct std_vector sinfs;
+                            memset(&sinfs, 0, sizeof(sinfs));
+                            sinfs = _ZNK17storeservicescore13PurchaseAsset5sinfsEv(asset->obj);
+                            const size_t sinf_count = sinfs.begin
+                                ? ((uint8_t*)sinfs.end - (uint8_t*)sinfs.begin) / sizeof(struct shared_ptr)
+                                : 0;
+                            for (size_t si = 0; si < sinf_count; ++si) {
+                                struct shared_ptr* sinf = (struct shared_ptr*)sinfs.begin + si;
+                                if (!sinf->obj) continue;
+                                struct shared_ptr* sinf2 =
+                                    _ZNK17storeservicescore12FairPlaySinf9sinf2DataEv(sinf->obj);
+                                if (!sinf2 || !sinf2->obj) continue;
+                                const size_t len = *(size_t*)((uint8_t*)sinf2->obj + 0x8);
+                                const uint8_t* bytes =
+                                    *(const uint8_t**)((uint8_t*)sinf2->obj + 0x18);
+                                if (!bytes || len == 0) continue;
+                                SinfEntry entry;
+                                entry.id =
+                                    _ZNK17storeservicescore12FairPlaySinf10identifierEv(sinf->obj);
+                                entry.sinf2.assign(bytes, bytes + len);
+                                group.sinfs.push_back(entry);
+                            }
+                            release_shared_vector(&sinfs);
+                            if (!group.sinfs.empty()) out_sinfs->push_back(group);
+                        }
+                    }
                 }
             }
         }
@@ -389,17 +430,31 @@ std::string get_m3u8(const std::string& adamId) {
     std::lock_guard<std::mutex> lock(g_playback_mutex);
     const char* m3u8 = nullptr;
     if (offlineFlag) {
-        m3u8 = get_m3u8_download(adamID);
+        m3u8 = get_m3u8_download(adamID, nullptr);
         if (!m3u8) m3u8 = get_m3u8_play(adamID);
     } else {
         m3u8 = get_m3u8_play(adamID);
-        if (!m3u8) m3u8 = get_m3u8_download(adamID);
+        if (!m3u8) m3u8 = get_m3u8_download(adamID, nullptr);
     }
     if (!m3u8) return "";
     std::string result(m3u8);
     free((void*)m3u8);
     return result;
 }
+std::string get_m3u8_with_sinfs(const std::string& adamId, std::vector<AssetSinfGroup>* out_sinfs) {
+    unsigned long adamID = strtoul(adamId.c_str(), nullptr, 10);
+    if (adamID == 0) return "";
+    std::lock_guard<std::mutex> lock(g_playback_mutex);
+    /* The sinf2 blobs are re-wrapped on every purchase, so the download
+       request has to run; fall back to the lease path only if it fails. */
+    const char* m3u8 = get_m3u8_download(adamID, out_sinfs);
+    if (!m3u8) m3u8 = get_m3u8_play(adamID);
+    if (!m3u8) return "";
+    std::string result(m3u8);
+    free((void*)m3u8);
+    return result;
+}
+
 
 std::string get_key(const std::string& adamId, const std::string& uri,
                     uint8_t* ctx, uint8_t* state,

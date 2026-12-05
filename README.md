@@ -121,7 +121,7 @@ All responses use:
 
 | Endpoint | Method | Parameters |
 |----------|--------|------------|
-| `/m3u8` | GET | `adamId` |
+| `/m3u8` | GET | `adamId`; returns `assets[]` with the per-asset `sinf2` blobs (base64) from the same purchase response |
 | `/key` | GET | `adamId`, `uri` (required; the prefetch `skd://itunes.apple.com/P000000000/s1/e1` is rejected unless `adamId=0`) |
 | `/lyrics` | GET | `adamId`, optional `language`, optional `syllable` (`1`=word-timed syllable-lyrics with translations/romanization, `0`=line-timed lyrics converted in-wrapper **and still carrying translations/romanization as whole-line text**), optional `script` (transliteration script, default `en-Latn`) |
 | `/webplayback` | GET | `adamId` |

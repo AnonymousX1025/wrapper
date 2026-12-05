@@ -268,7 +268,8 @@ static void handle_m3u8(const httplib::Request& req, httplib::Response& res) {
         return;
     }
 
-    std::string m3u8 = get_m3u8(adamId);
+    std::vector<AssetSinfGroup> sinf_groups;
+    std::string m3u8 = get_m3u8_with_sinfs(adamId, &sinf_groups);
     if (m3u8.empty()) {
         res.set_content(json_error(404, "failed to get m3u8"), "application/json");
         return;
@@ -277,6 +278,24 @@ static void handle_m3u8(const httplib::Request& req, httplib::Response& res) {
     cJSON* data = cJSON_CreateObject();
     cJSON_AddStringToObject(data, "adamId", adamId.c_str());
     cJSON_AddStringToObject(data, "m3u8", m3u8.c_str());
+    /* Per-asset sinf2 from the same purchase response. Each blob is
+       re-wrapped for this request, so it is only valid right now. */
+    cJSON* asset_arr = cJSON_AddArrayToObject(data, "assets");
+    for (const auto& group : sinf_groups) {
+        cJSON* asset_obj = cJSON_CreateObject();
+        cJSON_AddStringToObject(asset_obj, "url", group.url.c_str());
+        cJSON* sinf_arr = cJSON_AddArrayToObject(asset_obj, "sinfs");
+        for (const auto& entry : group.sinfs) {
+            cJSON* sinf_obj = cJSON_CreateObject();
+            cJSON_AddNumberToObject(sinf_obj, "id", entry.id);
+            cJSON_AddNumberToObject(sinf_obj, "sinf2Len", (double)entry.sinf2.size());
+            const std::string sinf2_b64 =
+                b64_encode((const uint8_t*)entry.sinf2.data(), entry.sinf2.size());
+            cJSON_AddStringToObject(sinf_obj, "sinf2", sinf2_b64.c_str());
+            cJSON_AddItemToArray(sinf_arr, sinf_obj);
+        }
+        cJSON_AddItemToArray(asset_arr, asset_obj);
+    }
     res.set_content(json_success(data), "application/json");
 }
 
